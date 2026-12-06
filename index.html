@@ -236,16 +236,6 @@ dialog button{position:absolute;top:8px;right:8px;font:inherit;font-weight:600;b
   </footer>
 </div>
 
-<dialog id="nameDlg" aria-labelledby="nameTitle">
-  <form id="nameForm" method="dialog">
-    <h3 id="nameTitle">Wie ben jij?</h3>
-    <p>Je naam staat straks bij je hartjes, zodat de groep ziet wie wat kiest. Je telefoon onthoudt het.</p>
-    <label for="nameInput" style="position:absolute;left:-9999px">Naam</label>
-    <input id="nameInput" maxlength="24" autocomplete="given-name" placeholder="Je voornaam" required>
-    <div class="known" id="known"></div>
-    <div class="acts"><button type="button" id="nameCancel">Annuleren</button><button type="submit" class="go">Opslaan</button></div>
-  </form>
-</dialog>
 <dialog id="lb" aria-label="Foto vergroot"><button type="button" id="lbClose">Sluiten</button><img id="lbImg" alt=""><p id="lbCap"></p></dialog>
 
 <script>
@@ -497,15 +487,20 @@ lb.addEventListener("click", e => { if(e.target === lb) lb.close(); });
 
 /* ---------- Favorieten (gedeeld via Firebase Realtime Database, REST) ---------- */
 const DB = "https://weekendje-favorieten-default-rtdb.europe-west1.firebasedatabase.app/likes";
-let likes = {};            // { huisId: { personKey: "Naam" } }
+let likes = {};            // { huisId: { anoniemeId: "1" } }
 let online = null;         // null = onbekend, true = werkt, false = niet bereikbaar
-let me = null;             // { key, name }
-try { me = JSON.parse(localStorage.getItem("wk-me") || "null"); } catch(e) {}
+let me = null;             // { key } — willekeurige anonieme id per apparaat, geen naam
+try { me = JSON.parse(localStorage.getItem("wk-anon") || "null"); } catch(e) {}
+function ensureMe(){
+  if(me && me.key) return;
+  const rnd = (crypto.getRandomValues ? Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(36).padStart(2,"0")).join("") : Math.random().toString(36).slice(2)).slice(0,16);
+  me = {key: "a" + rnd};
+  try { localStorage.setItem("wk-anon", JSON.stringify(me)); } catch(e) {}
+}
 const HEART = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="ic" d="M12 20.5s-7.5-4.6-9.3-9.2C1.4 7.9 3.6 4.5 7 4.5c2 0 3.6 1.1 5 2.9 1.4-1.8 3-2.9 5-2.9 3.4 0 5.6 3.4 4.3 6.8-1.8 4.6-9.3 9.2-9.3 9.2z"/></svg>';
 
 const likeCount = id => Object.keys(likes[id] || {}).length;
 const likedByMe = id => !!(me && likes[id] && likes[id][me.key]);
-const slug = s => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"").slice(0,30);
 
 function heartHTML(h){
   const on = likedByMe(h.id), n = likeCount(h.id);
@@ -513,9 +508,9 @@ function heartHTML(h){
     aria-label="${on ? "Verwijder uit favorieten" : "Voeg toe aan favorieten"}: ${esc(h.name)}">${HEART}<span>Favoriet${n ? " · " + n : ""}</span></button>`;
 }
 function likersHTML(h){
-  const names = Object.values(likes[h.id] || {});
-  if(!names.length) return "";
-  return `<div class="likers"><b>♥ ${names.length}</b> · ${names.map(esc).join(", ")}</div>`;
+  const n = likeCount(h.id);
+  if(!n) return "";
+  return `<div class="likers"><b>♥ ${n}</b> ${n === 1 ? "keer favoriet" : "keer favoriet"}${likedByMe(h.id) ? " (ook door jou)" : ""}</div>`;
 }
 
 function renderWho(){
@@ -524,10 +519,7 @@ function renderWho(){
     el.innerHTML = `<div class="notice">Hartjes zetten werkt op de deellink: <a href="https://gilanovd.github.io/weekendje/" target="_blank" rel="noopener">gilanovd.github.io/weekendje</a></div>`;
     return;
   }
-  el.innerHTML = me
-    ? `<span>Je kiest als <b>${esc(me.name)}</b></span><button type="button" class="linkbtn" id="changeMe">Niet jij?</button>`
-    : `<span>Klik op een hartje om je favorieten te kiezen. Je vult dan eenmalig je naam in.</span>`;
-  const c = document.getElementById("changeMe"); if(c) c.onclick = () => askName();
+  el.innerHTML = `<span>Klik op het hartje bij de huisjes die jij wat lijkt. Het is anoniem: alleen het aantal hartjes is te zien.</span>`;
 }
 
 function renderBoard(){
@@ -540,14 +532,14 @@ function renderBoard(){
   if(!ranked.length){ b.innerHTML = `<div class="empty"><b>Nog geen favorieten.</b><br>Ga naar Alle opties en klik op het hartje bij de huisjes die jij wat lijkt.</div>`; return; }
   b.innerHTML = `<p style="margin:0;color:var(--muted);font-size:14px">${total} ${total === 1 ? "persoon heeft" : "mensen hebben"} gekozen. Het huisje met de meeste hartjes staat bovenaan.</p>` +
     ranked.map((h,i) => {
-      const names = Object.values(likes[h.id]);
+      const n = likeCount(h.id);
       return `<div class="row">
         <div class="place">${i+1}</div>
         <img src="${IMG[h.photos[0][0]]}" alt="">
         <div style="min-width:0"><a class="open" href="#${h.id}" data-open="${h.id}"><h3>${esc(h.name)}</h3></a>
           <div class="meta">${esc(h.where)} · ${euro(perPerson(h))} p.p. · ${nl1(h.score10)}/10</div>
-          <div class="meta">${names.map(esc).join(", ")}</div></div>
-        <div class="votes"><b>♥ ${names.length}</b><small>${names.length === 1 ? "hartje" : "hartjes"}</small></div>
+          ${likedByMe(h.id) ? '<div class="meta">Ook jouw favoriet</div>' : ""}</div>
+        <div class="votes"><b>♥ ${n}</b><small>${n === 1 ? "hartje" : "hartjes"}</small></div>
       </div>`;
     }).join("");
 }
@@ -566,15 +558,15 @@ async function loadLikes(){
 
 async function toggleLike(id, btn){
   if(online === false) return;
-  if(!me){ const ok = await askName(); if(!ok) return; }
+  ensureMe();
   const on = likedByMe(id);
   likes[id] = likes[id] || {};
-  if(on) delete likes[id][me.key]; else likes[id][me.key] = me.name;
+  if(on) delete likes[id][me.key]; else likes[id][me.key] = "1";
   renderAll();
   const nb = document.querySelector(`.heart[data-like="${id}"]`); if(nb && !on){ nb.classList.add("pop"); }
   try{
     const url = `${DB}/${id}/${me.key}.json`;
-    const r = on ? await fetch(url, {method:"DELETE"}) : await fetch(url, {method:"PUT", body: JSON.stringify(me.name)});
+    const r = on ? await fetch(url, {method:"DELETE"}) : await fetch(url, {method:"PUT", body: JSON.stringify("1")});
     if(!r.ok) throw new Error(r.status);
   }catch(e){ alertLine("Opslaan lukte niet. Probeer het zo nog eens."); }
   loadLikes();
@@ -582,30 +574,6 @@ async function toggleLike(id, btn){
 
 function alertLine(t){ const el = document.getElementById("who"); el.insertAdjacentHTML("beforeend", `<span style="color:var(--no)">${esc(t)}</span>`); }
 
-const nameDlg = document.getElementById("nameDlg");
-function askName(){
-  return new Promise(resolve => {
-    const input = document.getElementById("nameInput");
-    input.value = me ? me.name : "";
-    const known = [...new Set(Object.values(likes).flatMap(o => Object.values(o || {})))];
-    document.getElementById("known").innerHTML = known.length
-      ? `<span style="width:100%;font-size:12px;color:var(--muted)">Al gekozen door:</span>` + known.map(n => `<button type="button" class="chip" data-name="${esc(n)}">${esc(n)}</button>`).join("")
-      : "";
-    document.querySelectorAll("#known [data-name]").forEach(b => b.onclick = () => { input.value = b.dataset.name; });
-    const done = ok => { nameDlg.close(); resolve(ok); };
-    document.getElementById("nameForm").onsubmit = e => {
-      e.preventDefault();
-      const name = input.value.trim().slice(0,24);
-      const key = slug(name);
-      if(!name || !key) { input.focus(); return; }
-      me = {key, name};
-      try { localStorage.setItem("wk-me", JSON.stringify(me)); } catch(err) {}
-      renderAll(); done(true);
-    };
-    document.getElementById("nameCancel").onclick = () => done(false);
-    nameDlg.showModal(); input.focus();
-  });
-}
 
 document.getElementById("list").addEventListener("click", e => {
   const b = e.target.closest(".heart"); if(!b) return;
